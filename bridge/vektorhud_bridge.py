@@ -35,6 +35,7 @@ import pathlib
 import random
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -429,22 +430,86 @@ class Recorder:
 # Web server (HTTPS for the Quest, HTTP for desktop preview) + WebSocket
 # --------------------------------------------------------------------------------------
 
-def local_ips() -> list[str]:
-    ips = set()
+def local_ips() -> tuple[str | None, list[str]]:
+    """(primary LAN IP = the one on the default route, other adapter IPs)."""
+    primary = None
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("10.255.255.255", 1))  # no packet is sent
-        ips.add(s.getsockname()[0])
+        primary = s.getsockname()[0]
         s.close()
     except OSError:
         pass
+    others = set()
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+            others.add(info[4][0])
     except OSError:
         pass
-    ips.discard("127.0.0.1")
-    return sorted(ips)
+    others.discard("127.0.0.1")
+    others.discard(primary)
+    if primary == "127.0.0.1":
+        primary = None
+    return primary, sorted(others)
+
+
+# PowerShell snippet: network profiles, our firewall rule, and inbound rules that block Python.
+_WIN_CHECK_PS = r"""
+Get-NetConnectionProfile | ForEach-Object { 'PROFILE|' + $_.InterfaceAlias + '|' + $_.Name + '|' + $_.NetworkCategory }
+$rule = Get-NetFirewallRule -DisplayName 'VektorHUD bridge' -ErrorAction SilentlyContinue
+if ($rule) { 'RULE|yes' } else { 'RULE|no' }
+$n = 0
+Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*python*' } | Get-NetFirewallRule |
+  Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.Enabled -eq 'True' } |
+  ForEach-Object { $n++ }
+'BLOCKS|' + $n
+"""
+
+
+def windows_network_check():
+    """Warn about the usual reasons a Quest can't reach a Windows PC. Runs in a background thread."""
+    if sys.platform != "win32":
+        return
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WIN_CHECK_PS],
+                             capture_output=True, text=True, timeout=45,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except Exception as e:
+        log(f"(Could not run the Windows firewall check: {e!r})")
+        return
+    profiles, rule, blocks = [], None, 0
+    for line in out.splitlines():
+        parts = line.strip().split("|")
+        if parts[0] == "PROFILE" and len(parts) >= 4:
+            profiles.append((parts[1], parts[2], parts[3]))
+        elif parts[0] == "RULE" and len(parts) >= 2:
+            rule = parts[1] == "yes"
+        elif parts[0] == "BLOCKS" and len(parts) >= 2:
+            try:
+                blocks = int(parts[1])
+            except ValueError:
+                pass
+    public = [p for p in profiles if p[2].lower() == "public"]
+    problems = []
+    for alias, name, _cat in public:
+        problems.append(f"Network '{name}' ({alias}) is set to PUBLIC: Windows blocks incoming connections there.")
+    if blocks:
+        problems.append(f"{blocks} Windows Firewall rule(s) BLOCK Python from receiving connections "
+                        "(created when the firewall prompt was dismissed).")
+    if problems and not (rule and not blocks):
+        print()
+        print("!" * 72)
+        print(" The Quest will probably NOT be able to connect:")
+        for pr in problems:
+            print("   - " + pr)
+        print(" Fix: double-click  bridge\\allow_firewall.bat  (asks for admin), then restart the bridge.")
+        print("!" * 72)
+        print()
+    elif rule:
+        log("Firewall check: VektorHUD firewall rule present, no rules blocking Python.")
+    else:
+        log("Firewall check: no problems found. If the Quest still can't connect, run allow_firewall.bat.")
+    sys.stdout.flush()
 
 
 def ensure_cert(ips: list[str]) -> tuple[pathlib.Path, pathlib.Path]:
@@ -583,17 +648,34 @@ async def serve(cfg: dict, state: State, recorder: Recorder, extra_tasks: list):
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    seen_remotes = set()
+
+    @web.middleware
+    async def log_new_devices(request, handler):
+        # The first request from each device is logged: if the Quest never shows up here,
+        # its traffic is blocked before reaching the bridge (firewall / router / wrong IP).
+        ip = request.remote
+        if ip and ip not in seen_remotes and ip not in ("127.0.0.1", "::1"):
+            seen_remotes.add(ip)
+            log(f"Device {ip} reached the bridge ({request.scheme.upper()} {request.path})")
+        return await handler(request)
+
     async def index(_request):
         return web.FileResponse(WEB_DIR / "index.html")
 
-    app = web.Application(middlewares=[no_cache])
+    async def ping(_request):
+        return web.Response(text="VektorHUD bridge OK\n")
+
+    app = web.Application(middlewares=[log_new_devices, no_cache])
     app.router.add_get("/ws", hub.ws_handler)
+    app.router.add_get("/ping", ping)
     app.router.add_get("/", index)
     app.router.add_static("/", WEB_DIR, show_index=False)
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
-    ips = local_ips()
+    primary, other_ips = local_ips()
+    ips = ([primary] if primary else []) + other_ips
     await web.TCPSite(runner, "0.0.0.0", cfg["http_port"]).start()
     https_ok = False
     try:
@@ -610,15 +692,22 @@ async def serve(cfg: dict, state: State, recorder: Recorder, extra_tasks: list):
     print(" VektorHUD bridge is running")
     print(f"   Desktop preview : http://localhost:{cfg['http_port']}")
     if https_ok:
-        for ip in ips or ["<this-pc-ip>"]:
-            print(f"   Quest 3 browser : https://{ip}:{cfg['https_port']}")
+        if not ips:
+            print("   Quest 3 browser : (no network address found - is the PC on Wi-Fi/LAN?)")
+        for i, ip in enumerate(ips):
+            note = "  <- try this first" if (ip == primary and i == 0) else "  (other network adapter)"
+            head = "Quest 3 browser :" if i == 0 else "                 "
+            print(f"   {head} https://{ip}:{cfg['https_port']}{note}")
         print("   (first time: accept the certificate warning -> 'Advanced' -> 'Proceed')")
+    if ips:
+        print(f"   Connection test : http://{ips[0]}:{cfg['http_port']}/ping  (should say 'VektorHUD bridge OK')")
     print(f"   Data source     : {state.source}")
     print(f"   Recordings      : {REC_DIR}")
     print("   Stop with Ctrl+C")
     print("=" * 72)
     print()
 
+    threading.Thread(target=windows_network_check, daemon=True).start()
     tasks = [asyncio.create_task(hub.sample_loop())] + [asyncio.create_task(t) for t in extra_tasks]
     try:
         await asyncio.gather(*tasks)

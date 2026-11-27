@@ -34,7 +34,7 @@ Only one program can open a COM port, so the **bridge** opens it and forwards th
    Desktop preview : http://localhost:8080
    Quest 3 browser : https://192.168.1.42:8443
    ```
-   The first time, Windows Firewall asks for permission: allow it on **Private networks**.
+   The first time, Windows Firewall asks for permission: tick **both Private and Public** and allow it. Or simply run `bridge\allow_firewall.bat` once.
 2. On the PC, open <http://localhost:8080> to see a desktop preview. Drag to orbit, and click the 3D buttons.
 3. On the **Quest 3** (same Wi-Fi as the PC), open the browser and go to the `https://…:8443` address.
    You'll get a certificate warning, because the bridge uses a self-signed certificate. Choose **Advanced → Proceed**. This is needed only once.
@@ -131,7 +131,11 @@ CSV columns: `t_s, wallclock`, then every channel. To replay a run in the headse
 
 ## Troubleshooting
 
-- **Quest shows "BRIDGE OFFLINE" or the page doesn't load**: make sure the PC and the Quest are on the same Wi-Fi, check that Windows Firewall allows Python on private networks, and try every `https://` address the bridge prints (PCs with WSL/VPN adapters show several).
+- **The Quest can't reach the PC** (page doesn't load, or "BRIDGE OFFLINE"):
+  1. Double-click **`bridge\allow_firewall.bat`** and accept the admin prompt. It opens the bridge ports to your local network only, and offers to disable firewall rules that block Python (Windows creates those silently if the firewall pop-up was dismissed). Restart the bridge afterwards. When the bridge starts, it checks for these problems and prints a warning if it finds any.
+  2. On the Quest, open the **Connection test** address the bridge prints (`http://<pc-ip>:8080/ping`), typed exactly, including `http://` and the port. If it says `VektorHUD bridge OK`, the network is fine; continue with the `https://…:8443` address.
+  3. Watch the bridge window. Each new device that reaches the PC is logged (`Device 192.168.x.x reached the bridge`). If nothing appears when the Quest tries, the traffic never arrives. That means a wrong IP (try the other addresses listed: WSL/VPN/Hyper-V adapters add extra ones), the Quest and PC aren't on the same network, or the router isolates devices (guest Wi-Fi, office/university networks). As a test, put both on a phone hotspot.
+  4. Wi-Fi independent fallback: USB cable + `adb reverse tcp:8080 tcp:8080`, then `http://localhost:8080` on the Quest (needs developer mode).
 - **"AR not available" on the Quest**: you opened the `http://` address. WebXR needs `https://…:8443`.
   Alternative if certificates are a problem: enable developer mode, connect the Quest by USB, run `adb reverse tcp:8080 tcp:8080`, and open `http://localhost:8080` on the Quest.
 - **"NO STAND DATA"**: wrong COM port or baud rate, or Mission Planner still holds the port. Run `sniff.bat` to check that MAVLink arrives.
