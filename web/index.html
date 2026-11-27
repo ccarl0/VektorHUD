@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>VektorHUD</title>
+  <style>
+    :root {
+      --bg: #0b1016; --panel: rgba(12, 18, 26, 0.86); --text: #eef4fa; --dim: #93a4b5;
+      --accent: #2ad4ff; --good: #3ddc84; --warn: #ffb020; --bad: #ff4057; --sim: #7aa7ff;
+    }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font-family: system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; overflow: hidden; }
+    #app { position: fixed; inset: 0; }
+    #bar { position: fixed; top: 12px; left: 16px; right: 16px; display: flex; align-items: center; gap: 12px;
+      flex-wrap: wrap; padding: 10px 14px; background: var(--panel); border: 1px solid rgba(120, 200, 255, 0.25);
+      border-radius: 14px; backdrop-filter: blur(6px); }
+    #bar h1 { font-size: 18px; margin: 0; letter-spacing: 0.02em; }
+    #hint { color: var(--dim); font-size: 14px; flex: 1 1 240px; }
+    .pill { font-size: 13px; font-weight: 700; padding: 4px 12px; border-radius: 999px; border: 1px solid currentColor; }
+    .pill.good { color: var(--good); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); } .pill.sim { color: var(--sim); }
+    button { font: inherit; font-weight: 700; font-size: 15px; padding: 9px 18px; border-radius: 10px; border: 0;
+      background: var(--accent); color: #041018; cursor: pointer; }
+    button:disabled { background: #2a3440; color: #7b8a99; cursor: default; }
+    #help { position: fixed; bottom: 12px; left: 16px; color: var(--dim); font-size: 13px; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="bar">
+    <h1>VektorHUD</h1>
+    <span id="status" class="pill bad">Bridge offline</span>
+    <span id="hint">Checking WebXR support…</span>
+    <button id="enter-ar" disabled>Enter AR</button>
+  </div>
+  <div id="help">Desktop preview: drag to orbit, scroll to zoom, click the 3D buttons.</div>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

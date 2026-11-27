@@ -1,0 +1,46 @@
+{
+  "_help": "Maps MAVLink messages from your stand to VektorHUD channels. Run 'python vektorhud_bridge.py --port COMx --sniff' to see which messages/fields your stand actually sends, then edit the 'channels' section. value_shown = raw * scale + offset. Remove a channel (or set it to null) if you do not have it.",
+
+  "serial_baud": 115200,
+  "forward_to": "udpout:127.0.0.1:14550",
+  "http_port": 8080,
+  "https_port": 8443,
+  "broadcast_hz": 30,
+  "record_hz": 50,
+  "stale_after_s": 2.0,
+
+  "channels": {
+    "thrust_g":       { "msg": "NAMED_VALUE_FLOAT", "name": "THRUST", "field": "value", "scale": 1.0 },
+    "torque_nm":      { "msg": "NAMED_VALUE_FLOAT", "name": "TORQUE", "field": "value", "scale": 1.0 },
+
+    "current_a":      { "msg": "BATTERY_STATUS", "field": "current_battery", "scale": 0.01, "invalid": -1 },
+    "voltage_v":      { "msg": "SYS_STATUS", "field": "voltage_battery", "scale": 0.001, "invalid": 65535 },
+
+    "esc_current_a":  { "msg": "ESC_TELEMETRY_1_TO_4", "field": "current", "index": 0, "scale": 0.01 },
+    "esc_voltage_v":  { "msg": "ESC_TELEMETRY_1_TO_4", "field": "voltage", "index": 0, "scale": 0.01 },
+    "rpm":            { "msg": "ESC_TELEMETRY_1_TO_4", "field": "rpm", "index": 0, "scale": 1.0 },
+    "esc_temp_c":     { "msg": "ESC_TELEMETRY_1_TO_4", "field": "temperature", "index": 0, "scale": 1.0 },
+
+    "throttle_pct":   { "msg": "SERVO_OUTPUT_RAW", "field": "servo1_raw", "scale": 0.1, "offset": -100.0, "invalid": 0 },
+
+    "fx_g":             null,
+    "fy_g":             null,
+    "fz_g":             null,
+    "gimbal_pitch_deg": null,
+    "gimbal_yaw_deg":   null
+  },
+
+  "warnings": {
+    "current_a":     { "max": 60 },
+    "esc_current_a": { "max": 60 },
+    "esc_temp_c":    { "max": 85 },
+    "voltage_v":     { "min": null },
+    "rpm":           { "max": 30000 }
+  },
+
+  "arrow": {
+    "thrust_full_scale_g": "auto",
+    "torque_full_scale_nm": "auto",
+    "max_length_m": 0.4
+  }
+}
