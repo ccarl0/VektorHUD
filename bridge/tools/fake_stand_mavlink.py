@@ -6,6 +6,10 @@ Use it to test the full MAVLink path without hardware:
   terminal 1:  python vektorhud_bridge.py --udp 14551
   terminal 2:  python tools/fake_stand_mavlink.py            (sends to udpout:127.0.0.1:14551)
 
+Imitate Mission Planner's MAVLink Mirror ("TCP Host - 14550") for testing --mp:
+  python vektorhud_bridge.py --mp
+  python tools/fake_stand_mavlink.py --to tcpin:0.0.0.0:14550
+
 It is also a reference for what your stand firmware could send:
   NAMED_VALUE_FLOAT "THRUST" (grams), NAMED_VALUE_FLOAT "TORQUE" (N*m),
   BATTERY_STATUS.current_battery (cA, hall sensor), SYS_STATUS.voltage_battery (mV),
@@ -50,6 +54,7 @@ def main():
         m.mav.esc_telemetry_1_to_4_send([30 + int(thr * 30), 0, 0, 0], [int((volt - 0.1) * 100), 0, 0, 0],
                                         [int(current * 103), 0, 0, 0], [0, 0, 0, 0], [int(rpm), 0, 0, 0], [0, 0, 0, 0])
         m.mav.servo_output_raw_send(ms * 1000 & 0xFFFFFFFF, 0, int(1000 + thr * 1000), 0, 0, 0, 0, 0, 0, 0)
+        m.recv_msg()  # lets a tcpin: server accept clients (e.g. to imitate Mission Planner's TCP mirror)
         time.sleep(1.0 / a.hz)
 
 

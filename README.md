@@ -46,19 +46,33 @@ Only one program can open a COM port, so the **bridge** opens it and forwards th
 
 ## 3. Connect the real stand
 
+There are two ways. Pick one.
+
+### Option A: read from Mission Planner (easiest, nothing changes in your setup)
+
+Mission Planner stays connected to the stand's COM port and re-sends everything through its **MAVLink Mirror**.
+
+1. In Mission Planner, connect to the stand as usual.
+2. Press **Ctrl+F**, click **MAVLink Mirror**, choose **TCP Host - 14550**, leave **Write access unticked** (VektorHUD only reads), and click **Connect**.
+3. Double-click **`bridge\start_from_missionplanner.bat`**.
+4. Open the Quest address as in step 2.
+
+You can start the bridge and the mirror in either order. If Mission Planner or the mirror is closed, the bridge waits and reconnects by itself.
+If your Mission Planner only offers **UDP Client**, enter host `127.0.0.1` and port `14551`, then run `.venv\Scripts\python.exe vektorhud_bridge.py --udp 14551` instead.
+
+### Option B: the bridge owns the COM port
+
 1. In Mission Planner, **disconnect** from the stand's COM port.
 2. Double-click **`bridge\start_stand.bat`**, then type the COM port (the list of ports is printed for you).
    The serial baud rate is `serial_baud` in `bridge\config.json` (default 115200).
 3. In Mission Planner, pick **UDP** in the connection drop-down (top right), click **Connect**, and use port **14550**. Mission Planner now works through the bridge, as before.
 4. Open the Quest address as in step 2.
 
-> If you'd rather keep Mission Planner on the COM port, use its MAVLink mirror/forwarding feature (Ctrl+F menu) to send to UDP port 14551, and run `python vektorhud_bridge.py --udp 14551`.
-
 ### Tell the bridge where your values are (`bridge\config.json`)
 
 I don't know exactly which MAVLink messages your stand firmware uses for each value, so check this once:
 
-1. Double-click **`bridge\sniff.bat`** and enter the COM port. Every second it prints all message types and fields it receives, for example:
+1. Double-click **`bridge\sniff.bat`** and enter the COM port, or `MP` if you use Option A (with the mirror running). Every second it prints all message types and fields it receives, for example:
    ```
    ESC_TELEMETRY_1_TO_4   temperature=[37,0,0,0], voltage=[2488,0,0,0], current=[80,0,0,0], rpm=[2723,0,0,0] ...
    NAMED_VALUE_FLOAT name='THRUST'   time_boot_ms=2047, name=THRUST, value=107.2
@@ -138,7 +152,7 @@ CSV columns: `t_s, wallclock`, then every channel. To replay a run in the headse
   4. Wi-Fi independent fallback: USB cable + `adb reverse tcp:8080 tcp:8080`, then `http://localhost:8080` on the Quest (needs developer mode).
 - **"AR not available" on the Quest**: you opened the `http://` address. WebXR needs `https://…:8443`.
   Alternative if certificates are a problem: enable developer mode, connect the Quest by USB, run `adb reverse tcp:8080 tcp:8080`, and open `http://localhost:8080` on the Quest.
-- **"NO STAND DATA"**: wrong COM port or baud rate, or Mission Planner still holds the port. Run `sniff.bat` to check that MAVLink arrives.
+- **"NO STAND DATA"**: with Option A, check that Mission Planner is connected and the MAVLink Mirror is running (TCP Host - 14550). With Option B, the COM port or baud rate is wrong, or Mission Planner still holds the port. Run `sniff.bat` to check that MAVLink arrives.
 - **A value shows "—"**: its mapping in `config.json` doesn't match what the stand sends (see sniff).
 - **The HUD doesn't come back on the stand**: the Quest sometimes can't relocalize a saved anchor (lighting changed, Space Setup redone). Press **Place stand**.
 

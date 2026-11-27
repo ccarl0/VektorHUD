@@ -3,6 +3,7 @@
 
   "serial_baud": 115200,
   "forward_to": "udpout:127.0.0.1:14550",
+  "mission_planner_mirror": "tcp:127.0.0.1:14550",
   "http_port": 8080,
   "https_port": 8443,
   "broadcast_hz": 30,

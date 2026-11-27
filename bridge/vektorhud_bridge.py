@@ -16,7 +16,8 @@ Usage examples (Windows):
   python vektorhud_bridge.py --sim                     # fake data, no hardware needed
   python vektorhud_bridge.py --port COM5               # real stand on COM5
   python vektorhud_bridge.py --port COM5 --sniff       # just print what the stand sends
-  python vektorhud_bridge.py --udp 14551               # Mission Planner owns COM port and mirrors to UDP 14551
+  python vektorhud_bridge.py --mp                      # read from Mission Planner's MAVLink Mirror (TCP Host 14550)
+  python vektorhud_bridge.py --udp 14551               # Mission Planner mirror set to "UDP Client" -> 127.0.0.1:14551
   python vektorhud_bridge.py --replay recordings\\vektorhud_20261127_120000.csv
   python vektorhud_bridge.py --list-ports
 """
@@ -60,6 +61,7 @@ ALL_CHANNELS = RAW_CHANNELS + DERIVED_CHANNELS
 DEFAULT_CONFIG = {
     "serial_baud": 115200,
     "forward_to": "udpout:127.0.0.1:14550",
+    "mission_planner_mirror": "tcp:127.0.0.1:14550",
     "http_port": 8080,
     "https_port": 8443,
     "broadcast_hz": 30,
@@ -203,22 +205,34 @@ class MavlinkSource(threading.Thread):
     """Background thread: read MAVLink, update State, forward to Mission Planner."""
 
     def __init__(self, url: str, baud: int, mapper: ChannelMapper, state: State,
-                 forward_url: str | None, sniff: bool = False):
+                 forward_url: str | None, sniff: bool = False, hint: str = ""):
         super().__init__(daemon=True)
         self.url, self.baud, self.mapper, self.state = url, baud, mapper, state
         self.forward_url, self.sniff = forward_url, sniff
+        self.hint = hint or "is the port right? is Mission Planner holding it open?"
         self.stop_flag = threading.Event()
         self._sniff_table: dict[str, str] = {}
         self._sniff_last = 0.0
 
     def run(self):
         from pymavlink import mavutil
+
+        def _closed():
+            raise ConnectionError("connection closed by the other side")
+
+        last_err = None
         while not self.stop_flag.is_set():
             conn = fwd = None
             try:
-                log(f"Opening MAVLink source {self.url} (baud {self.baud}) ...")
+                if last_err is None:
+                    log(f"Opening MAVLink source {self.url} ...")
                 conn = mavutil.mavlink_connection(self.url, baud=self.baud, source_system=254,
-                                                  dialect="ardupilotmega")
+                                                  dialect="ardupilotmega", retries=0)
+                if self.url.startswith("tcp:"):
+                    # pymavlink would otherwise spin printing "EOF on TCP socket" when the peer
+                    # (e.g. Mission Planner's MAVLink Mirror) goes away; reconnect from here instead.
+                    conn.handle_eof = conn.handle_disconnect = _closed
+                last_err = None
                 if self.forward_url:
                     fwd = mavutil.mavlink_connection(self.forward_url, source_system=254,
                                                      dialect="ardupilotmega")
@@ -248,9 +262,11 @@ class MavlinkSource(threading.Thread):
                         self.state.mark_msg()
                     if self.sniff:
                         self._sniff(msg)
-            except Exception as e:  # serial unplugged, port busy, ...
-                log(f"MAVLink source error: {e!r}. Retrying in 2 s "
-                    "(is the port right? is Mission Planner holding it open?)")
+            except Exception as e:  # serial unplugged, port busy, mirror not started, ...
+                err = repr(e)
+                if err != last_err:  # don't repeat the same message every 2 s
+                    log(f"MAVLink source not available: {err}. Retrying every 2 s ({self.hint})")
+                last_err = err
                 time.sleep(2.0)
             finally:
                 for c in (conn, fwd):
@@ -734,6 +750,8 @@ def main(argv=None):
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--port", help="serial port of the stand, e.g. COM5 (Windows) or /dev/ttyACM0")
     src.add_argument("--udp", type=int, metavar="PORT", help="listen for MAVLink on this UDP port (e.g. Mission Planner mirror)")
+    src.add_argument("--mp", action="store_true",
+                     help="read from Mission Planner's MAVLink Mirror (Ctrl+F > MAVLink Mirror > TCP Host - 14550)")
     src.add_argument("--mavlink", metavar="URL", help="any pymavlink connection string, e.g. tcp:127.0.0.1:5760")
     src.add_argument("--sim", action="store_true", help="simulated stand data")
     src.add_argument("--replay", metavar="CSV", help="replay a recorded CSV")
@@ -755,18 +773,28 @@ def main(argv=None):
     extra = []
 
     url = None
+    hint = ""
+    from_mp = False
     if args.port:
         url = args.port
     elif args.udp:
         url = f"udpin:0.0.0.0:{args.udp}"
+        from_mp = True
+        hint = f"is Mission Planner's MAVLink Mirror sending to UDP 127.0.0.1:{args.udp}?"
+    elif args.mp:
+        url = cfg.get("mission_planner_mirror") or "tcp:127.0.0.1:14550"
+        from_mp = True
+        hint = ("is Mission Planner connected to the stand, with Ctrl+F > MAVLink Mirror > "
+                "'TCP Host - 14550' > Connect?")
     elif args.mavlink:
         url = args.mavlink
 
     if url:
-        forward = None if (args.no_forward or args.udp) else (args.forward or cfg.get("forward_to"))
+        # When reading from Mission Planner, never forward back to it.
+        forward = None if (args.no_forward or from_mp) else (args.forward or cfg.get("forward_to"))
         src = MavlinkSource(url, args.baud or cfg["serial_baud"], ChannelMapper(cfg["channels"]), state,
-                            forward, sniff=args.sniff)
-        state.source = f"mavlink:{url}"
+                            forward, sniff=args.sniff, hint=hint)
+        state.source = f"missionplanner:{url}" if from_mp else f"mavlink:{url}"
         if args.sniff:
             log("Sniff mode: printing the MAVLink messages the stand sends. Ctrl+C to stop.")
             try:
