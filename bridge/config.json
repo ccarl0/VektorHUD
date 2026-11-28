@@ -39,6 +39,16 @@
     "rpm":           { "max": 30000 }
   },
 
+  "_airframe_help": "Fixed-wing numbers. prop_pitch_in: prop pitch in inches (10x6 -> 6). weight_g: flying weight. lift_to_drag: estimated L/D at cruise (trainer ~6-8, sport ~8-10, glider 15+). Thrust needed at cruise = weight / L/D. zero_thrust_speed_factor: airspeed where the prop stops pushing, as a multiple of pitch speed (1.0 = conservative, 1.1-1.3 is typical). Leave null to hide these readouts.",
+  "airframe": {
+    "prop_pitch_in": null,
+    "weight_g": null,
+    "lift_to_drag": null,
+    "cruise_speed_kmh": null,
+    "stall_speed_kmh": null,
+    "zero_thrust_speed_factor": 1.0
+  },
+
   "arrow": {
     "thrust_full_scale_g": "auto",
     "torque_full_scale_nm": "auto",

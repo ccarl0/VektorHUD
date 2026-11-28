@@ -21,11 +21,16 @@ Only one program can open a COM port, so the **bridge** opens it and forwards th
 
 ---
 
-## 1. One-time setup (Windows 11 PC)
+## 1. Start (Windows 11 PC)
 
 1. Install **Python 3.10 or newer** from <https://www.python.org/downloads/>. In the installer, tick **"Add python.exe to PATH"**.
 2. Download this repository (green **Code** button → *Download ZIP*, then unzip) or `git clone` it.
-3. Double-click **`bridge\setup.bat`**. It creates a `.venv` folder and installs the dependencies.
+3. Double-click **`VektorHUD.bat`**. The first time it installs what it needs. Then it shows a menu (Mission Planner mirror, COM port, simulator, replay, sniff). Next time just press **Enter** to repeat the last choice.
+4. Scan the **QR code** it prints with the Quest (or type the `https://…:8443` address). The desktop preview opens on the PC by itself.
+
+**Firewall:** VektorHUD asks for administrator rights so it can let the Quest in. It opens TCP 8080/8443 **only while it runs**, only to your **local network** and only for VektorHUD's Python, and puts the firewall back **exactly as it was** when you stop it (Ctrl+C, closing the window, or, after a crash, on the next start). Nothing is reachable from the internet: the rule refuses non-local addresses, your router blocks inbound traffic, and the bridge itself refuses any non-local device. Say No to the admin prompt and the firewall is left untouched (desktop preview still works).
+
+The separate `bridge\*.bat` files below still work if you prefer them; `allow_firewall.bat` adds a **permanent** rule instead.
 
 ## 2. Try it without hardware
 
@@ -134,6 +139,21 @@ In `config.json`:
 ```
 
 Replace `"auto"` with a number (e.g. `2000`) for a fixed arrow scale, so arrow length means the same thing between sessions.
+
+### Fixed-wing: pitch speed and cruise point
+
+Fill in `airframe` in `config.json` and a **flight panel** appears under the readouts:
+
+```json
+"airframe": { "prop_pitch_in": 6, "weight_g": 1500, "lift_to_drag": 8,
+              "cruise_speed_kmh": 60, "stall_speed_kmh": 30, "zero_thrust_speed_factor": 1.0 }
+```
+
+- **Pitch speed** = RPM × pitch, live, with ratios to stall speed (green ≥ 2.5×) and cruise speed (green ≥ 1.3×).
+- **At cruise**: the thrust the plane needs (weight ÷ L/D) vs the estimated thrust the prop would give at cruise speed at the current RPM. Static thrust is converted with a simple model: thrust falls linearly to zero at `zero_thrust_speed_factor` × pitch speed. 1.0 is conservative; real props usually reach 1.1–1.3.
+- **Cruise point**: sweep the throttle slowly and the bridge finds the lowest RPM that covers the cruise thrust, and shows the throttle, power, current and in-flight g/W there. It resets when you start a recording.
+
+These are static-stand **estimates**, not wind-tunnel measurements.
 
 ### Recording and replay
 

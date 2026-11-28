@@ -19,6 +19,10 @@ export const CHANNELS = {
   mech_power_w:     { label: 'Mech power',  unit: 'W',    dec: 0 },
   eff_g_per_w:      { label: 'Efficiency',  unit: 'g/W',  dec: 2 },
   motor_eff_pct:    { label: 'Motor η',     unit: '%',    dec: 0 },
+  pitch_speed_kmh:  { label: 'Pitch speed', unit: 'km/h', dec: 0 },
+  cruise_need_g:    { label: 'Cruise need', unit: 'g',    dec: 0 },
+  cruise_thrust_g:  { label: 'At cruise',   unit: 'g',    dec: 0 },
+  cruise_margin_pct:{ label: 'Cruise margin', unit: '%',  dec: 0 },
 };
 
 export const THRUST_UNITS = {

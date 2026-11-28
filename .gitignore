@@ -5,3 +5,5 @@ bridge/certs/
 bridge/recordings/
 node_modules/
 .DS_Store
+bridge/launcher_last.json
+bridge/firewall_restore.json
