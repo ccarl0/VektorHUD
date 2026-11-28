@@ -21,11 +21,16 @@ Only one program can open a COM port, so the **bridge** opens it and forwards th
 
 ---
 
-## 1. One-time setup (Windows 11 PC)
+## 1. Start (Windows 11 PC)
 
 1. Install **Python 3.10 or newer** from <https://www.python.org/downloads/>. In the installer, tick **"Add python.exe to PATH"**.
 2. Download this repository (green **Code** button → *Download ZIP*, then unzip) or `git clone` it.
-3. Double-click **`bridge\setup.bat`**. It creates a `.venv` folder and installs the dependencies.
+3. Double-click **`VektorHUD.bat`**. The first time it installs what it needs. Then it shows a menu (Mission Planner mirror, COM port, simulator, replay, sniff). Next time just press **Enter** to repeat the last choice.
+4. Scan the **QR code** it prints with the Quest (or type the `https://…:8443` address). The desktop preview opens on the PC by itself.
+
+**Firewall:** VektorHUD asks for administrator rights so it can let the Quest in. It opens TCP 8080/8443 **only while it runs**, only to your **local network** and only for VektorHUD's Python, and puts the firewall back **exactly as it was** when you stop it (Ctrl+C, closing the window, or, after a crash, on the next start). Nothing is reachable from the internet: the rule refuses non-local addresses, your router blocks inbound traffic, and the bridge itself refuses any non-local device. Say No to the admin prompt and the firewall is left untouched (desktop preview still works).
+
+The separate `bridge\*.bat` files below still work if you prefer them; `allow_firewall.bat` adds a **permanent** rule instead.
 
 ## 2. Try it without hardware
 

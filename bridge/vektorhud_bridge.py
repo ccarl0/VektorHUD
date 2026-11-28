@@ -676,13 +676,28 @@ async def serve(cfg: dict, state: State, recorder: Recorder, extra_tasks: list):
             log(f"Device {ip} reached the bridge ({request.scheme.upper()} {request.path})")
         return await handler(request)
 
+    @web.middleware
+    async def local_only(request, handler):
+        # Backstop if the firewall is misconfigured: only answer devices on the local network.
+        try:
+            a = ipaddress.ip_address((request.remote or "").split("%")[0])
+            if getattr(a, "ipv4_mapped", None):
+                a = a.ipv4_mapped
+            ok = a.is_private or a.is_loopback or a.is_link_local
+        except ValueError:
+            ok = False
+        if not ok:
+            log(f"Refused {request.remote}: not on the local network")
+            raise web.HTTPForbidden(text="VektorHUD only answers devices on the local network\n")
+        return await handler(request)
+
     async def index(_request):
         return web.FileResponse(WEB_DIR / "index.html")
 
     async def ping(_request):
         return web.Response(text="VektorHUD bridge OK\n")
 
-    app = web.Application(middlewares=[log_new_devices, no_cache])
+    app = web.Application(middlewares=[local_only, log_new_devices, no_cache])
     app.router.add_get("/ws", hub.ws_handler)
     app.router.add_get("/ping", ping)
     app.router.add_get("/", index)
