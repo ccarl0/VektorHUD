@@ -140,6 +140,21 @@ In `config.json`:
 
 Replace `"auto"` with a number (e.g. `2000`) for a fixed arrow scale, so arrow length means the same thing between sessions.
 
+### Fixed-wing: pitch speed and cruise point
+
+Fill in `airframe` in `config.json` and a **flight panel** appears under the readouts:
+
+```json
+"airframe": { "prop_pitch_in": 6, "weight_g": 1500, "lift_to_drag": 8,
+              "cruise_speed_kmh": 60, "stall_speed_kmh": 30, "zero_thrust_speed_factor": 1.0 }
+```
+
+- **Pitch speed** = RPM × pitch, live, with ratios to stall speed (green ≥ 2.5×) and cruise speed (green ≥ 1.3×).
+- **At cruise**: the thrust the plane needs (weight ÷ L/D) vs the estimated thrust the prop would give at cruise speed at the current RPM. Static thrust is converted with a simple model: thrust falls linearly to zero at `zero_thrust_speed_factor` × pitch speed. 1.0 is conservative; real props usually reach 1.1–1.3.
+- **Cruise point**: sweep the throttle slowly and the bridge finds the lowest RPM that covers the cruise thrust, and shows the throttle, power, current and in-flight g/W there. It resets when you start a recording.
+
+These are static-stand **estimates**, not wind-tunnel measurements.
+
 ### Recording and replay
 
 CSV columns: `t_s, wallclock`, then every channel. To replay a run in the headset:

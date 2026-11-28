@@ -29,11 +29,17 @@ export class Hud {
     this.readouts.mesh.position.set(-0.47, 0, 0.065);
     this.readouts.mesh.rotation.y = THREE.MathUtils.degToRad(17);
     this.controls.mesh.position.set(0, -(this.graphs.heightM / 2 + 0.012 + this.controls.heightM / 2), 0);
-    this.group.add(this.graphs.mesh, this.readouts.mesh, this.controls.mesh);
+    // Fixed-wing panel under the readouts (hidden until config.json "airframe" is filled in).
+    this.flight = new CanvasPanel({ widthPx: 900, heightPx: 330, widthM: 0.433, name: 'flight' });
+    const fy = -(this.readouts.heightM / 2 + 0.012 + this.flight.heightM / 2);
+    this.flight.mesh.position.set(-0.47, fy, 0.065);
+    this.flight.mesh.rotation.y = this.readouts.mesh.rotation.y;
+    this.flight.mesh.visible = false;
+    this.group.add(this.graphs.mesh, this.readouts.mesh, this.controls.mesh, this.flight.mesh);
 
-    this.panels = [this.graphs, this.readouts, this.controls];
+    this.panels = [this.graphs, this.readouts, this.controls, this.flight];
     this.meshes = this.panels.map((p) => p.mesh);
-    this._t = { graphs: 0, readouts: 0, controls: 0 };
+    this._t = { graphs: 0, readouts: 0, controls: 0, flight: 0 };
     this.controlsDirty = true;
   }
 
@@ -52,6 +58,7 @@ export class Hud {
   update(now, data, app) {
     if (now - this._t.graphs > 1 / 12) { this._t.graphs = now; this.drawGraphs(now, data, app); }
     if (now - this._t.readouts > 1 / 8) { this._t.readouts = now; this.drawReadouts(data, app); }
+    if (now - this._t.flight > 1 / 6) { this._t.flight = now; this.drawFlight(data, app); }
     if (this.controlsDirty || now - this._t.controls > 0.5) {
       this._t.controls = now; this.controlsDirty = false; this.drawControls(data, app);
     }
@@ -123,6 +130,80 @@ export class Hud {
       const src = data.status?.source ?? '—';
       ctx.fillText(`source: ${src}`, 36, by + 52, p.W - 72);
     }
+    p.commit();
+  }
+
+  // ---------------------------------------------------------------- fixed-wing
+  drawFlight(data, app) {
+    const p = this.flight, ctx = p.ctx;
+    const af = data.hello?.airframe || {};
+    const on = af.prop_pitch_in > 0 || (af.weight_g > 0 && af.lift_to_drag > 0);
+    p.mesh.visible = on;
+    if (!on) return;
+    panelBackground(p);
+    ctx.textBaseline = 'alphabetic';
+    const g = (k) => data.get(k);
+    const u = app.settings.thrustUnit;
+    const T = (grams) => { const t = fmtThrust(grams, u); return `${t.value} ${t.unit}`; };
+    const ratioColor = (r, good, ok) => (r >= good ? COLORS.good : r >= ok ? COLORS.warn : COLORS.bad);
+    const L = 36;
+
+    // Row 1: pitch speed vs stall / cruise
+    ctx.font = `600 22px ${FONT}`; ctx.fillStyle = COLORS.dim;
+    ctx.fillText(`PITCH SPEED${af.prop_pitch_in ? ` · ${af.prop_pitch_in}" pitch` : ''}`, L, 44);
+    const ps = g('pitch_speed_kmh');
+    ctx.font = `700 54px ${FONT}`; ctx.fillStyle = ps === undefined ? COLORS.dim : COLORS.accent;
+    const psTxt = fmtNum(ps, 0);
+    ctx.fillText(psTxt, L, 102);
+    let x = L + ctx.measureText(psTxt).width + 10;
+    ctx.font = `500 26px ${FONT}`; ctx.fillStyle = COLORS.dim; ctx.fillText('km/h', x, 102);
+    x += ctx.measureText('km/h').width + 34;
+    ctx.font = `700 30px ${FONT}`;
+    for (const [lbl, ref, good, ok] of [['stall', af.stall_speed_kmh, 2.5, 2.0], ['cruise', af.cruise_speed_kmh, 1.3, 1.1]]) {
+      if (!(ref > 0) || ps === undefined) continue;
+      const r = ps / ref, t = `×${r.toFixed(1)} ${lbl}`;
+      ctx.fillStyle = ratioColor(r, good, ok); ctx.fillText(t, x, 100);
+      x += ctx.measureText(t).width + 30;
+    }
+
+    // Row 2: thrust at cruise speed vs thrust needed
+    const need = g('cruise_need_g') ?? (af.weight_g > 0 && af.lift_to_drag > 0 ? af.weight_g / af.lift_to_drag : undefined);
+    const dyn = g('cruise_thrust_g'), m = g('cruise_margin_pct');
+    ctx.font = `600 22px ${FONT}`; ctx.fillStyle = COLORS.dim;
+    ctx.fillText(`AT CRUISE ${af.cruise_speed_kmh ? af.cruise_speed_kmh + ' km/h' : ''} (est.) · need ${need ? T(need) : '—'}`, L, 150, p.W - 2 * L);
+    const bx = L, by = 166, bw = p.W - 2 * L - 170, bh = 34;
+    roundRect(ctx, bx, by, bw, bh, 10); ctx.fillStyle = COLORS.card; ctx.fill();
+    if (m !== undefined) {
+      const frac = Math.min(m / 200, 1);
+      roundRect(ctx, bx, by, Math.max(bw * frac, 12), bh, 10);
+      ctx.fillStyle = ratioColor(m, 100, 80); ctx.fill();
+    }
+    ctx.strokeStyle = COLORS.text; ctx.lineWidth = 3;   // 100 % mark
+    ctx.beginPath(); ctx.moveTo(bx + bw / 2, by - 6); ctx.lineTo(bx + bw / 2, by + bh + 6); ctx.stroke();
+    ctx.font = `700 34px ${FONT}`; ctx.fillStyle = m === undefined ? COLORS.dim : ratioColor(m, 100, 80);
+    ctx.fillText(m === undefined ? '—' : `${m.toFixed(0)} %`, bx + bw + 20, by + 30);
+    ctx.font = `500 22px ${FONT}`; ctx.fillStyle = COLORS.dim;
+    ctx.fillText(dyn === undefined ? 'needs pitch, weight, L/D and cruise speed in config.json' : `now ≈ ${T(dyn)} at cruise speed`, L, by + bh + 30, p.W - 2 * L);
+
+    // Row 3: cruise operating point found by the bridge
+    const cp = data.status?.cruise_point;
+    ctx.font = `600 22px ${FONT}`; ctx.fillStyle = COLORS.dim;
+    ctx.fillText('CRUISE POINT', L, 286);
+    ctx.font = `700 30px ${FONT}`;
+    let line, col = COLORS.text;
+    if (!cp) { line = '—'; col = COLORS.dim; }
+    else if (cp.found) {
+      const parts = [`${fmtNum(cp.rpm, 0)} rpm`];
+      if (cp.throttle_pct != null) parts.push(`${fmtNum(cp.throttle_pct, 0)} %`);
+      if (cp.power_w != null) parts.push(`${fmtNum(cp.power_w, 0)} W`);
+      if (cp.current_a != null) parts.push(`${fmtNum(cp.current_a, 1)} A`);
+      if (cp.eff_g_per_w != null) parts.push(`${fmtNum(cp.eff_g_per_w, 2)} g/W in flight`);
+      line = parts.join('  ·  '); col = COLORS.good;
+    } else if (cp.best_margin_pct != null) {
+      line = `not reached: best ${fmtNum(cp.best_margin_pct, 0)} % of needed`; col = COLORS.bad;
+    } else { line = 'sweep the throttle slowly to find it'; col = COLORS.dim; }
+    ctx.fillStyle = col;
+    ctx.fillText(line, L + 190, 288, p.W - L * 2 - 190);
     p.commit();
   }
 

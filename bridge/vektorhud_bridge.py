@@ -55,7 +55,8 @@ RAW_CHANNELS = [
     "current_a", "esc_current_a", "voltage_v", "esc_voltage_v", "esc_temp_c",
     "fx_g", "fy_g", "fz_g", "gimbal_pitch_deg", "gimbal_yaw_deg",
 ]
-DERIVED_CHANNELS = ["power_w", "mech_power_w", "eff_g_per_w", "motor_eff_pct"]
+DERIVED_CHANNELS = ["power_w", "mech_power_w", "eff_g_per_w", "motor_eff_pct",
+                    "pitch_speed_kmh", "cruise_need_g", "cruise_thrust_g", "cruise_margin_pct"]
 ALL_CHANNELS = RAW_CHANNELS + DERIVED_CHANNELS
 
 DEFAULT_CONFIG = {
@@ -70,6 +71,9 @@ DEFAULT_CONFIG = {
     "channels": {},
     "warnings": {},
     "arrow": {"thrust_full_scale_g": "auto", "torque_full_scale_nm": "auto", "max_length_m": 0.4},
+    # Fixed-wing numbers for pitch speed and the cruise point. null = feature off.
+    "airframe": {"prop_pitch_in": None, "weight_g": None, "lift_to_drag": None,
+                 "cruise_speed_kmh": None, "stall_speed_kmh": None, "zero_thrust_speed_factor": 1.0},
 }
 
 
@@ -110,6 +114,7 @@ class State:
         self.msg_count = 0
         self.last_msg_time = 0.0
         self.source = "none"
+        self.airframe: dict = {}
 
     def update(self, values: dict[str, float], count_msg: bool = True):
         now = time.monotonic()
@@ -130,14 +135,32 @@ class State:
         now = time.monotonic()
         with self._lock:
             d = {k: v for k, v in self._values.items() if now - self._stamps[k] <= self.stale_after_s}
-        derive(d)
+        derive(d, self.airframe)
         return d
 
     def link_ok(self) -> bool:
         return self.last_msg_time > 0 and time.monotonic() - self.last_msg_time <= self.stale_after_s
 
 
-def derive(d: dict[str, float]):
+def airframe_numbers(af: dict):
+    """(pitch_in, required in-flight thrust g, cruise km/h, zero-thrust factor), None where not configured."""
+    def num(k):
+        v = (af or {}).get(k)
+        return float(v) if isinstance(v, (int, float)) and v > 0 else None
+    w, ld = num("weight_g"), num("lift_to_drag")
+    return num("prop_pitch_in"), (w / ld if w and ld else None), num("cruise_speed_kmh"), \
+        (num("zero_thrust_speed_factor") or 1.0)
+
+
+def dynamic_thrust(static_g: float, rpm: float, pitch_in: float, speed_kmh: float, factor: float) -> float:
+    """Simple model: thrust falls linearly from the static value to zero at factor x pitch speed."""
+    v0 = abs(rpm) * pitch_in * 0.001524 * factor   # km/h
+    if v0 <= 0:
+        return 0.0
+    return max(0.0, abs(static_g) * (1.0 - speed_kmh / v0))
+
+
+def derive(d: dict[str, float], airframe: dict | None = None):
     """Adds power / efficiency channels computed from the raw ones (in place)."""
     current = d.get("current_a", d.get("esc_current_a"))
     voltage = d.get("voltage_v", d.get("esc_voltage_v"))
@@ -154,6 +177,75 @@ def derive(d: dict[str, float]):
         d["mech_power_w"] = mech
         if power is not None and power > 5.0:
             d["motor_eff_pct"] = min(100.0 * mech / power, 150.0)
+    pitch, need, cruise, factor = airframe_numbers(airframe)
+    if pitch and rpm is not None:
+        d["pitch_speed_kmh"] = abs(rpm) * pitch * 0.001524   # in/rev x rev/min -> km/h
+    if need:
+        d["cruise_need_g"] = need
+        if pitch and cruise and thrust is not None and rpm is not None:
+            dyn = dynamic_thrust(thrust, rpm, pitch, cruise, factor)
+            d["cruise_thrust_g"] = dyn
+            d["cruise_margin_pct"] = 100.0 * dyn / need
+
+
+class CruiseTracker:
+    """Averages the stand data in RPM bins, then finds the lowest RPM whose estimated thrust at
+    cruise speed covers the thrust the plane needs: the cruise operating point."""
+    BIN_RPM = 250
+    MIN_SAMPLES = 15
+    KEYS = ("thrust_g", "power_w", "current_a", "throttle_pct", "rpm")
+
+    def __init__(self, airframe: dict):
+        self.airframe = airframe
+        self.bins: dict[int, dict[str, list]] = {}
+
+    def reset(self):
+        self.bins.clear()
+
+    def add(self, d: dict[str, float]):
+        rpm = d.get("rpm")
+        if rpm is None or abs(rpm) < 300 or d.get("thrust_g") is None:
+            return
+        b = self.bins.setdefault(int(abs(rpm) // self.BIN_RPM), {})
+        for k in self.KEYS:
+            v = d.get(k)
+            if v is not None:
+                acc = b.setdefault(k, [0.0, 0])
+                acc[0] += abs(v)
+                acc[1] += 1
+
+    def result(self):
+        pitch, need, cruise, factor = airframe_numbers(self.airframe)
+        if not (pitch and need and cruise):
+            return None
+        rows = []
+        for key in sorted(self.bins):
+            b = self.bins[key]
+            if b.get("thrust_g", [0, 0])[1] < self.MIN_SAMPLES or "rpm" not in b:
+                continue
+            r = {k: v[0] / v[1] for k, v in b.items()}
+            r["dyn_g"] = dynamic_thrust(r["thrust_g"], r["rpm"], pitch, cruise, factor)
+            rows.append(r)
+        if not rows:
+            return {"need_g": need, "found": False, "best_margin_pct": None}
+        prev = None
+        for r in rows:
+            if r["dyn_g"] >= need:
+                if prev is None or r["dyn_g"] == prev["dyn_g"]:
+                    pt = dict(r)
+                else:   # interpolate between the two bins around the crossing
+                    f = (need - prev["dyn_g"]) / (r["dyn_g"] - prev["dyn_g"])
+                    pt = {k: prev[k] + f * (r[k] - prev[k]) for k in r if k in prev}
+                out = {"need_g": need, "found": True,
+                       "rpm": pt.get("rpm"), "throttle_pct": pt.get("throttle_pct"),
+                       "static_thrust_g": pt.get("thrust_g"), "power_w": pt.get("power_w"),
+                       "current_a": pt.get("current_a")}
+                if out["power_w"]:
+                    out["eff_g_per_w"] = need / out["power_w"]
+                return {k: (round(v, 2) if isinstance(v, float) else v) for k, v in out.items()}
+            prev = r
+        best = max(r["dyn_g"] for r in rows)
+        return {"need_g": need, "found": False, "best_margin_pct": round(100.0 * best / need, 1)}
 
 
 # --------------------------------------------------------------------------------------
@@ -568,6 +660,7 @@ class Hub:
     def __init__(self, cfg: dict, state: State, recorder: Recorder):
         self.cfg, self.state, self.recorder = cfg, state, recorder
         self.clients: set = set()
+        self.cruise = CruiseTracker(cfg.get("airframe", {}))
 
     def hello(self) -> str:
         return json.dumps({
@@ -577,6 +670,7 @@ class Hub:
             "mapped": sorted(self.cfg["channels"].keys()) if not self.state.source.startswith(("sim", "replay")) else RAW_CHANNELS,
             "warnings": self.cfg["warnings"],
             "arrow": self.cfg["arrow"],
+            "airframe": self.cfg.get("airframe", {}),
             "source": self.state.source,
         })
 
@@ -589,6 +683,7 @@ class Hub:
             "recording": self.recorder.active,
             "rec_file": self.recorder.path.name if self.recorder.path else None,
             "rec_rows": self.recorder.rows,
+            "cruise_point": self.cruise.result(),
         })
 
     async def ws_handler(self, request):
@@ -608,12 +703,19 @@ class Hub:
                 except (ValueError, AttributeError):
                     continue
                 # View-only by design: the only commands are for recording on the PC.
-                if cmd == "record_start":
+                if cmd == "cruise_reset":
+                    self.cruise.reset()
+                elif cmd == "record_start":
+                    self.cruise.reset()
                     self.recorder.start()
                 elif cmd == "record_stop":
                     self.recorder.stop()
                 elif cmd == "record_toggle":
-                    self.recorder.stop() if self.recorder.active else self.recorder.start()
+                    if self.recorder.active:
+                        self.recorder.stop()
+                    else:
+                        self.cruise.reset()
+                        self.recorder.start()
                 await self.broadcast(self.status())
         finally:
             self.clients.discard(ws)
@@ -642,9 +744,11 @@ class Hub:
                     self.recorder.write(self.state.snapshot())
             if now >= next_send:
                 next_send = max(next_send + period, now - period)
+                snap = self.state.snapshot()
+                self.cruise.add(snap)
                 if self.clients:
                     await self.broadcast(json.dumps(
-                        {"type": "sample", "t": time.time(), "d": {k: round(v, 5) for k, v in self.state.snapshot().items()}},
+                        {"type": "sample", "t": time.time(), "d": {k: round(v, 5) for k, v in snap.items()}},
                         separators=(",", ":")))
             if now >= next_status:
                 next_status = now + 1.0
@@ -784,6 +888,7 @@ def main(argv=None):
 
     cfg = load_config(pathlib.Path(args.config))
     state = State(cfg["stale_after_s"])
+    state.airframe = cfg.get("airframe", {})
     recorder = Recorder()
     extra = []
 
