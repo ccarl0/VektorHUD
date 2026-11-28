@@ -11,7 +11,8 @@ const STRIPS = [
   { title: 'Thrust', unit: 'g', series: [{ key: 'thrust_g', color: '#2ad4ff' }], dec: 0, minRange: 50, zero: true, thrust: true },
   { title: 'Torque', unit: 'N·m', series: [{ key: 'torque_nm', color: '#c58bff' }], dec: 3, minRange: 0.02, zero: true },
   { title: 'Current', unit: 'A', series: [{ key: 'current_a', color: '#ffb020', name: 'hall' }, { key: 'esc_current_a', color: '#ff7a45', dash: true, name: 'ESC' }], dec: 1, minRange: 2, zero: true },
-  { title: 'RPM', unit: 'rpm', series: [{ key: 'rpm', color: '#3ddc84' }], dec: 0, minRange: 500, zero: true },
+  { title: 'Throttle', unit: '%', series: [{ key: 'throttle_pct', color: '#3ddc84' }], dec: 0, minRange: 10, zero: true },
+  { title: 'RPM', unit: 'rpm', series: [{ key: 'rpm', color: '#9be15d' }], dec: 0, minRange: 500, zero: true },
   { title: 'Voltage', unit: 'V', series: [{ key: 'voltage_v', color: '#e8e8e8', name: 'sensor' }, { key: 'esc_voltage_v', color: '#8fb8d8', dash: true, name: 'ESC' }], dec: 2, minRange: 0.5, zero: false },
 ];
 
@@ -90,7 +91,7 @@ export class Hud {
     const cards = [
       { label: 'THRUST', value: thr.value, unit: thr.unit, sub: `${alt.value} ${alt.unit}`, color: COLORS.accent },
       { label: 'TORQUE', value: fmt('torque_nm', g('torque_nm')), unit: 'N·m', sub: `mech ${fmt('mech_power_w', g('mech_power_w'))} W`, color: '#c58bff' },
-      { label: 'RPM', value: fmt('rpm', g('rpm')), unit: '', sub: `throttle ${fmt('throttle_pct', g('throttle_pct'))} %`, color: COLORS.good },
+      { label: 'RPM', value: fmt('rpm', g('rpm')), unit: '', sub: '', color: COLORS.good },
       { label: 'EFFICIENCY', value: fmt('eff_g_per_w', g('eff_g_per_w')), unit: 'g/W', sub: `motor η ${fmt('motor_eff_pct', g('motor_eff_pct'))} %`, color: COLORS.text },
       { label: 'CURRENT · hall', value: fmt('current_a', g('current_a')), unit: 'A', sub: `ESC ${fmt('esc_current_a', g('esc_current_a'))} A`, color: COLORS.accent2, key: ['current_a', 'esc_current_a'] },
       { label: 'VOLTAGE · sensor', value: fmt('voltage_v', g('voltage_v')), unit: 'V', sub: `ESC ${fmt('esc_voltage_v', g('esc_voltage_v'))} V`, color: COLORS.text, key: ['voltage_v', 'esc_voltage_v'] },
@@ -105,15 +106,28 @@ export class Hud {
       card(ctx, x, y, cw, ch, c, bad);
     });
 
-    // Vector mode line
-    const y = top + 4 * (ch + gap) + 10;
-    ctx.font = `600 28px ${FONT}`;
-    ctx.fillStyle = COLORS.dim;
+    // Throttle bar
+    const y = top + 4 * (ch + gap) + 4;
+    const thr_ = g('throttle_pct');
+    ctx.font = `600 22px ${FONT}`; ctx.fillStyle = COLORS.dim;
+    ctx.fillText('THROTTLE', 36, y + 30);
+    const tbx = 170, tbw = p.W - tbx - 36 - 150, tbh = 40;
+    roundRect(ctx, tbx, y + 2, tbw, tbh, 12); ctx.fillStyle = COLORS.card; ctx.fill();
+    if (thr_ !== undefined) {
+      const f = Math.max(0, Math.min(thr_ / 100, 1));
+      roundRect(ctx, tbx, y + 2, Math.max(tbw * f, 14), tbh, 12);
+      ctx.fillStyle = COLORS.good; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2;
+      for (let q = 1; q < 4; q++) { ctx.beginPath(); ctx.moveTo(tbx + tbw * q / 4, y + 2); ctx.lineTo(tbx + tbw * q / 4, y + 2 + tbh); ctx.stroke(); }
+    }
+    ctx.font = `700 44px ${FONT}`; ctx.fillStyle = thr_ === undefined ? COLORS.dim : COLORS.good;
+    ctx.fillText(`${fmt('throttle_pct', thr_)} %`, tbx + tbw + 18, y + 38);
+
+    // Vector mode (shown in the source line)
     const mode = VECTOR_MODES[app.settings.mode];
     let vline = `Vector: ${mode.label} — ${mode.desc}`;
     if (app.settings.mode === 'tvc') vline += `   p ${fmtNum(g('gimbal_pitch_deg'), 1)}°  y ${fmtNum(g('gimbal_yaw_deg'), 1)}°`;
     if (app.settings.mode === '3d') vline += `   Fx ${fmtNum(g('fx_g'), 0)}  Fy ${fmtNum(g('fy_g'), 0)}  Fz ${fmtNum(g('fz_g'), 0)} g`;
-    ctx.fillText(vline, 36, y + 20);
 
     // Warnings banner
     const by = p.H - 110;
@@ -128,7 +142,7 @@ export class Hud {
       ctx.font = `500 26px ${FONT}`;
       ctx.fillStyle = COLORS.dim;
       const src = data.status?.source ?? '—';
-      ctx.fillText(`source: ${src}`, 36, by + 52, p.W - 72);
+      ctx.fillText(`source: ${src}   ·   ${vline}`, 36, by + 52, p.W - 72);
     }
     p.commit();
   }
